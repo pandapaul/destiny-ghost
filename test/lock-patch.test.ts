@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyLockPatch, type GhostInventory, type GhostItem } from '../src/bungie/profile.js';
+import { applyLocationPatch, applyLockPatch, type GhostInventory, type GhostItem } from '../src/bungie/profile.js';
 
 function item(id: string, locked: boolean): GhostItem {
   return {
@@ -46,4 +46,19 @@ test('applyLockPatch can also unlock', () => {
 test('applyLockPatch returns false for an unknown item', () => {
   const snapshot = inv(item('A', false));
   assert.equal(applyLockPatch(snapshot, 'MISSING', true), false);
+});
+
+test('applyLocationPatch records a vault pull and clears equipped', () => {
+  const snapshot = inv(item('A', true));
+  snapshot.items[0].equipped = true;
+  snapshot.items[0].location = { kind: 'equipped', characterId: 'charA' };
+  const ok = applyLocationPatch(snapshot, 'A', { kind: 'character', characterId: 'hunter' });
+  assert.equal(ok, true);
+  assert.deepEqual(snapshot.items[0].location, { kind: 'character', characterId: 'hunter' });
+  assert.equal(snapshot.items[0].equipped, false);
+});
+
+test('applyLocationPatch returns false for an unknown item', () => {
+  const snapshot = inv(item('A', false));
+  assert.equal(applyLocationPatch(snapshot, 'MISSING', { kind: 'vault' }), false);
 });

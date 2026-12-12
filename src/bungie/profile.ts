@@ -336,6 +336,26 @@ export function applyLockPatch(inv: GhostInventory, itemInstanceId: string, lock
   return true;
 }
 
+/**
+ * Optimistically patch one item's location after a confirmed TransferItem.
+ * Same lag as lock state: an immediate GetProfile still shows the pre-move
+ * bucket, so a refetch would plan the same move again and Bungie would return
+ * DestinyItemNotFound. No-op if nothing is cached.
+ */
+export function patchItemLocation(itemInstanceId: string, location: ItemLocation): void {
+  if (!snapshot) return;
+  applyLocationPatch(snapshot, itemInstanceId, location);
+}
+
+/** Pure snapshot mutation: set one item's location in place. Clears equipped unless the new location is equipped. */
+export function applyLocationPatch(inv: GhostInventory, itemInstanceId: string, location: ItemLocation): boolean {
+  const item = inv.items.find((i) => i.itemInstanceId === itemInstanceId);
+  if (!item) return false;
+  item.location = location;
+  item.equipped = location.kind === 'equipped';
+  return true;
+}
+
 function flatten(res: DestinyProfileResponse, membership: DestinyMembership): GhostInventory {
   const instances = res.itemComponents?.instances?.data ?? {};
   const sockets = res.itemComponents?.sockets?.data ?? {};

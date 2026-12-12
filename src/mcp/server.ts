@@ -70,7 +70,9 @@ const matchesText = (item: GhostItem, q: string): boolean => {
 };
 
 async function requireItem(id: string): Promise<GhostItem> {
-  const inv = await getInventory({ force: true });
+  // Use the cached snapshot. A forced GetProfile right after a lock or transfer
+  // still shows the pre-write state for ~30s and would wipe the local patch.
+  const inv = await getInventory();
   const item = inv.items.find((i) => i.itemInstanceId === id);
   if (!item) throw new Error(`No item with instance id ${id} in inventory.`);
   return item;

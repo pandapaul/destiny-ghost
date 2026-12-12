@@ -6,7 +6,14 @@ import {
   transferItem,
 } from 'bungie-api-ts/destiny2';
 import { authedHttp } from './client.js';
-import { getInventory, invalidateInventory, patchLockState, type GhostItem } from './profile.js';
+import {
+  getInventory,
+  invalidateInventory,
+  patchItemLocation,
+  patchLockState,
+  type GhostItem,
+  type ItemLocation,
+} from './profile.js';
 
 /**
  * Write actions against the Bungie API. Every mutation here is reversible at
@@ -15,35 +22,59 @@ import { getInventory, invalidateInventory, patchLockState, type GhostItem } fro
  * (the tool layer) still gate these behind an explicit user confirmation.
  */
 
-async function findInstance(itemInstanceId: string): Promise<GhostItem | undefined> {
-  const inv = await getInventory({ force: true });
+async function cachedInstance(itemInstanceId: string): Promise<GhostItem | undefined> {
+  const inv = await getInventory();
   return inv.items.find((i) => i.itemInstanceId === itemInstanceId);
+}
+
+/** Where an item sits after a TransferItem call that returned success. */
+export function locationAfterTransfer(step: TransferStep): ItemLocation {
+  if (step.action === 'vault') return { kind: 'vault' };
+  return { kind: 'character', characterId: step.characterId };
+}
+
+/**
+ * Next step of a move, derived only from the starting item plus steps that
+ * already succeeded. Never consults a post-write GetProfile.
+ */
+export function transferProgress(
+  item: GhostItem,
+  destination: 'vault' | string,
+  completed: readonly TransferStep[],
+): { next?: TransferStep } {
+  let current: GhostItem = item;
+  for (const step of completed) {
+    current = { ...current, equipped: false, location: locationAfterTransfer(step) };
+  }
+  return { next: planTransfer(current, destination)[0] };
 }
 
 /** Move one item to the vault (from wherever it currently is). */
 export async function moveToVault(item: GhostItem, characterId: string): Promise<void> {
+  const membershipType = (await getInventory()).membership.membershipType;
   await transferItem(authedHttp, {
     itemReferenceHash: item.itemHash,
     stackSize: 1,
     transferToVault: true,
     itemId: item.itemInstanceId!,
     characterId,
-    membershipType: (await getInventory()).membership.membershipType,
+    membershipType,
   });
-  invalidateInventory();
+  patchItemLocation(item.itemInstanceId!, { kind: 'vault' });
 }
 
 /** Pull one item from the vault onto a character. */
 export async function pullFromVault(item: GhostItem, characterId: string): Promise<void> {
+  const membershipType = (await getInventory()).membership.membershipType;
   await transferItem(authedHttp, {
     itemReferenceHash: item.itemHash,
     stackSize: 1,
     transferToVault: false,
     itemId: item.itemInstanceId!,
     characterId,
-    membershipType: (await getInventory()).membership.membershipType,
+    membershipType,
   });
-  invalidateInventory();
+  patchItemLocation(item.itemInstanceId!, { kind: 'character', characterId });
 }
 
 export interface TransferStep {
@@ -80,23 +111,27 @@ export function planTransfer(item: GhostItem, destination: 'vault' | string): Tr
 }
 
 /**
- * Execute a transfer plan idempotently: before each step, re-read the item's
- * location and skip steps already satisfied (so a retried run never
- * double-moves). Returns the steps actually executed.
+ * Run a transfer plan. A successful TransferItem is final — GetProfile stays
+ * on the pre-move location for ~30s, so re-reading between steps plans the
+ * same pull again and Bungie returns DestinyItemNotFound. Later steps (a
+ * character-to-character move vaults, then pulls) use the local record of
+ * what already succeeded. Returns the steps actually executed.
  */
 export async function executeTransfer(itemInstanceId: string, destination: 'vault' | string): Promise<string[]> {
-  const done: string[] = [];
+  const item = await cachedInstance(itemInstanceId);
+  if (!item) throw new Error(`Item ${itemInstanceId} not found in inventory.`);
+  // Copy up front. The snapshot item is patched in place after each success,
+  // and replaying steps must start from where the item actually began.
+  const starting: GhostItem = { ...item, location: { ...item.location } };
+  const completed: TransferStep[] = [];
   for (let i = 0; i < 4; i++) {
-    const item = await findInstance(itemInstanceId);
-    if (!item) throw new Error(`Item ${itemInstanceId} not found in inventory.`);
-    const remaining = planTransfer(item, destination);
-    if (remaining.length === 0) break;
-    const step = remaining[0];
-    if (step.action === 'vault') await moveToVault(item, step.characterId);
-    else await pullFromVault(item, step.characterId);
-    done.push(step.description);
+    const { next } = transferProgress(starting, destination, completed);
+    if (!next) break;
+    if (next.action === 'vault') await moveToVault(item, next.characterId);
+    else await pullFromVault(item, next.characterId);
+    completed.push(next);
   }
-  return done;
+  return completed.map((step) => step.description);
 }
 
 /** Equip a single item on the character it currently sits on. */

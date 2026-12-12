@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { planTransfer } from '../src/bungie/actions.js';
+import { planTransfer, transferProgress, type TransferStep } from '../src/bungie/actions.js';
 import type { GhostItem } from '../src/bungie/profile.js';
 
 function item(overrides: Partial<GhostItem>): GhostItem {
@@ -48,4 +48,23 @@ test('planTransfer: equipped item to vault vaults from its character', () => {
   const steps = planTransfer(item({ location: { kind: 'equipped', characterId: 'charA' } }), 'vault');
   assert.equal(steps.length, 1);
   assert.equal(steps[0].action, 'vault');
+});
+
+test('transferProgress: a finished vault pull is not planned again', () => {
+  const gun = item({ location: { kind: 'vault' } });
+  const first = transferProgress(gun, 'charA', []).next;
+  assert.equal(first?.action, 'unvault');
+  const again = transferProgress(gun, 'charA', [first as TransferStep]);
+  assert.equal(again.next, undefined);
+});
+
+test('transferProgress: char→char vaults once, then pulls once', () => {
+  const gun = item({ location: { kind: 'character', characterId: 'charA' }, equipped: true });
+  const vaulted = transferProgress(gun, 'charB', []).next;
+  assert.equal(vaulted?.action, 'vault');
+  const pulled = transferProgress(gun, 'charB', [vaulted as TransferStep]).next;
+  assert.equal(pulled?.action, 'unvault');
+  assert.equal(pulled?.characterId, 'charB');
+  const done = transferProgress(gun, 'charB', [vaulted as TransferStep, pulled as TransferStep]);
+  assert.equal(done.next, undefined);
 });
