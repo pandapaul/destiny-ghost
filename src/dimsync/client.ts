@@ -60,17 +60,23 @@ const writeJson = async (path: string, data: unknown): Promise<void> => {
  * Register a localhost dev app with DIM (idempotent — cached after first run).
  * DIM lets anyone self-issue a key for a localhost origin; production keys need
  * a manual request on their Discord, which we don't need for a local tool.
+ *
+ * App id is scoped to this Bungie client (`destiny-ghost-<clientId>-dev`) so
+ * installs don't collide on a shared id. DIM only re-returns an existing key
+ * when origin + bungieApiKey match; otherwise it 400s "already exists".
  */
 async function ensureApp(): Promise<{ app: DimApp; freshlyCreated: boolean }> {
   const existing = await readJson<DimApp>(APP_PATH);
   if (existing?.dimApiKey) return { app: existing, freshlyCreated: false };
 
-  const { apiKey } = bungieCredentials();
+  const { apiKey, clientId } = bungieCredentials();
+  // DIM id regex: /^[a-z0-9-]{3,}$/
+  const id = `destiny-ghost-${clientId}-dev`;
   const res = await fetch(`${DIM_API_BASE}/new_app`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      id: 'destiny-ghost-dev',
+      id,
       bungieApiKey: apiKey,
       origin: 'https://localhost:8080',
     }),
@@ -87,12 +93,38 @@ async function ensureApp(): Promise<{ app: DimApp; freshlyCreated: boolean }> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** DIM refreshes its in-memory app list ~every 60–70s after /new_app. */
+const NO_APP_ATTEMPTS = 8;
+const NO_APP_WAIT_MS = 15_000;
+
+/**
+ * Run a DIM request, retrying across the app-cache refresh window when the
+ * key is not visible yet (401 NoAppFound). Covers auth and profile — a token
+ * can succeed on one replica while /profile still 401s on another.
+ */
+async function dimFetch(label: string, init: () => Promise<Response>): Promise<Response> {
+  let lastErr = '';
+  for (let attempt = 0; attempt < NO_APP_ATTEMPTS; attempt++) {
+    const res = await init();
+    if (res.ok) return res;
+    const text = await res.text();
+    lastErr = `${res.status}: ${text}`;
+    if (res.status === 401 && text.includes('NoAppFound') && attempt < NO_APP_ATTEMPTS - 1) {
+      console.error(`[ghost] DIM app not in cache yet (${label}); waiting ${NO_APP_WAIT_MS / 1000}s…`);
+      await sleep(NO_APP_WAIT_MS);
+      continue;
+    }
+    throw new Error(`DIM ${label} failed (${lastErr})`);
+  }
+  throw new Error(`DIM ${label} failed (${lastErr})`);
+}
+
 /**
  * Exchange the Bungie access token for a DIM access token. Cached until ~2 min
  * before expiry; DIM has no refresh token, so we just re-issue the same call.
  */
 async function getDimToken(): Promise<{ token: string; dimApiKey: string }> {
-  const { app, freshlyCreated } = await ensureApp();
+  const { app } = await ensureApp();
   const dimApiKey = app.dimApiKey;
   const cached = await readJson<DimToken>(TOKEN_PATH);
   if (cached && cached.expiresAt - 2 * 60_000 > Date.now()) {
@@ -103,33 +135,19 @@ async function getDimToken(): Promise<{ token: string; dimApiKey: string }> {
   const stored = await readTokens();
   if (!stored) throw new Error('Not authenticated with Bungie — run `npm run auth`.');
 
-  // DIM caches registered apps in memory and refreshes ~every 60–70s, so a
-  // just-registered app 401s (NoAppFound) until the next refresh. On first
-  // registration only, retry across that window instead of failing.
-  const maxAttempts = freshlyCreated ? 8 : 1;
-  let lastErr = '';
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const res = await fetch(`${DIM_API_BASE}/auth/token`, {
+  const res = await dimFetch('/auth/token', () =>
+    fetch(`${DIM_API_BASE}/auth/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': dimApiKey },
       body: JSON.stringify({ bungieAccessToken, membershipId: stored.membershipId }),
-    });
-    if (res.ok) {
-      const body = (await res.json()) as { accessToken: string; expiresInSeconds: number };
-      await writeJson(TOKEN_PATH, {
-        accessToken: body.accessToken,
-        expiresAt: Date.now() + body.expiresInSeconds * 1000,
-      } satisfies DimToken);
-      return { token: body.accessToken, dimApiKey };
-    }
-    lastErr = `${res.status}: ${await res.text()}`;
-    if (res.status === 401 && lastErr.includes('NoAppFound') && attempt < maxAttempts - 1) {
-      await sleep(15_000);
-      continue;
-    }
-    break;
-  }
-  throw new Error(`DIM /auth/token failed (${lastErr})`);
+    }),
+  );
+  const body = (await res.json()) as { accessToken: string; expiresInSeconds: number };
+  await writeJson(TOKEN_PATH, {
+    accessToken: body.accessToken,
+    expiresAt: Date.now() + body.expiresInSeconds * 1000,
+  } satisfies DimToken);
+  return { token: body.accessToken, dimApiKey };
 }
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -153,8 +171,9 @@ export async function getAnnotations(): Promise<ItemAnnotation[]> {
   url.searchParams.set('platformMembershipId', platformId);
   url.searchParams.set('destinyVersion', String(DESTINY_VERSION));
   url.searchParams.set('components', 'tags');
-  const res = await fetch(url, { headers: await authHeaders() });
-  if (!res.ok) throw new Error(`DIM GET /profile failed (${res.status}): ${await res.text()}`);
+  const res = await dimFetch('GET /profile', async () =>
+    fetch(url, { headers: await authHeaders() }),
+  );
   const body = (await res.json()) as { tags?: ItemAnnotation[] };
   return body.tags ?? [];
 }
@@ -171,15 +190,16 @@ export async function setTags(
     action: 'tag' as const,
     payload: { id: it.itemInstanceId, tag: it.tag } satisfies ItemAnnotation,
   }));
-  const res = await fetch(`${DIM_API_BASE}/profile`, {
-    method: 'POST',
-    headers: await authHeaders(),
-    body: JSON.stringify({
-      platformMembershipId: platformId,
-      destinyVersion: DESTINY_VERSION,
-      updates,
+  const res = await dimFetch('POST /profile', async () =>
+    fetch(`${DIM_API_BASE}/profile`, {
+      method: 'POST',
+      headers: await authHeaders(),
+      body: JSON.stringify({
+        platformMembershipId: platformId,
+        destinyVersion: DESTINY_VERSION,
+        updates,
+      }),
     }),
-  });
-  if (!res.ok) throw new Error(`DIM POST /profile failed (${res.status}): ${await res.text()}`);
+  );
   return (await res.json()) as { results: unknown };
 }

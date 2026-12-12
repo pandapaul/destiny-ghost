@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "destiny-ghost": {
+      "command": "npx",
+      "args": [
+        "tsx",
+        "/Users/janderson/code/pandapaul/destiny-ghost/src/mcp/server.ts"
+      ]
+    }
+  }
+}

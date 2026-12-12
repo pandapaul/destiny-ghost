@@ -58,6 +58,9 @@ function summarize(item: GhostItem): Record<string, unknown> {
     stats: item.stats,
     energyCapacity: item.energyCapacity,
     gearTier: item.gearTier,
+    masterworkStat: item.masterworkStat,
+    masterworkTier: item.masterworkTier,
+    masterworked: item.masterworked,
   };
 }
 
@@ -167,7 +170,7 @@ server.registerTool(
   'inspect_rolls',
   {
     description:
-      "Show the FULL rolled perks of specific weapons — every selectable option in each perk column, not just the equipped one. This is the ONLY correct basis for dedup/keeper decisions: on modern gear-tier weapons a trait column usually has 2–3 selectable perks, so ONE copy covers MULTIPLE rolls. Never decide what to lock/dismantle from the equipped perk alone (search_inventory/score_items don't show swap options) — call this first. Returns per-copy power, lock state, location, and each column's {selected, options}.",
+      "Show the FULL rolled perks of specific weapons — every selectable option in each perk column, not just the equipped one. This is the ONLY correct basis for dedup/keeper decisions: on modern gear-tier weapons a trait column usually has 2–3 selectable perks, so ONE copy covers MULTIPLE rolls. Never decide what to lock/dismantle from the equipped perk alone (search_inventory/score_items don't show swap options) — call this first. Returns per-copy power, lock state, location, weapon masterwork (stat + tier 1–10), and each column's {selected, options}.",
     inputSchema: {
       itemInstanceIds: z.array(z.string()).describe('Weapon instances to inspect (from search_inventory).'),
       fresh: FRESH,
@@ -185,6 +188,9 @@ server.registerTool(
         power: item.powerLevel,
         locked: item.locked,
         location: locationLabel(item),
+        masterworkStat: item.masterworkStat,
+        masterworkTier: item.masterworkTier,
+        masterworked: item.masterworked,
         columns: item.perkColumns.map((c) => ({ selected: c.selected, options: c.options })),
       };
     });

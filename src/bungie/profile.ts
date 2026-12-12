@@ -14,6 +14,7 @@ import {
   ensureManifest,
   itemDef,
   itemName,
+  statDef,
 } from './manifest.js';
 
 /** The components we need to reason about inventory, equipment, and rolls. */
@@ -33,6 +34,63 @@ const COMPONENTS = [
 
 /** Bungie's "WEAPON PERKS" socket category — the barrel/mag/trait/origin columns. */
 const WEAPON_PERKS_CATEGORY = 4241085061;
+
+/** Y2+ weapon masterwork socket type (DIM: weaponMasterworkY2SocketTypeHash). */
+const WEAPON_MASTERWORK_SOCKET_TYPE = 2218962841;
+
+/**
+ * Weapon masterwork as players see it: which stat the MW boosts, and the
+ * current tier (1–10). Sourced from the MW socket's inserted plug
+ * (investmentStats + "Tier N: Stat" display name) — NOT from the item-state
+ * Masterwork bit alone, which only says a MW plug is present.
+ */
+export interface WeaponMasterwork {
+  /** Display name of the boosted stat, e.g. "Range", "Handling". */
+  stat: string;
+  /** Masterwork tier 1–10 (investment value / "Tier N:" prefix). */
+  tier: number;
+}
+
+/**
+ * Resolve a weapon's masterwork from its live sockets + item-def socket
+ * entries. Pure so it can be unit-tested without the network. Returns
+ * undefined when there is no Y2 MW socket, no inserted plug, or the plug
+ * can't be resolved to a stat+tier (empty/incomplete MW).
+ */
+export function weaponMasterworkFromSockets(
+  socketEntries: Array<{ socketTypeHash: number }>,
+  socketList: Array<{ plugHash?: number } | undefined>,
+  resolvePlug: (
+    hash: number,
+  ) =>
+    | {
+        name?: string;
+        investmentStats?: Array<{ statTypeHash: number; value: number }>;
+      }
+    | undefined,
+  resolveStatName: (statHash: number) => string | undefined,
+): WeaponMasterwork | undefined {
+  const idx = socketEntries.findIndex((e) => e.socketTypeHash === WEAPON_MASTERWORK_SOCKET_TYPE);
+  if (idx < 0) return undefined;
+  const plugHash = socketList[idx]?.plugHash;
+  if (!plugHash) return undefined;
+  const plug = resolvePlug(plugHash);
+  if (!plug) return undefined;
+
+  const inv = (plug.investmentStats ?? []).find((s) => s.value > 0);
+  let tier = inv?.value;
+  let stat = inv ? resolveStatName(inv.statTypeHash) : undefined;
+
+  const name = plug.name ?? '';
+  const named = name.match(/Tier\s+(\d+)\s*:\s*(.+)/i);
+  if (named) {
+    tier = tier ?? Number(named[1]);
+    stat = stat ?? named[2].trim();
+  }
+
+  if (!stat || tier == null || !Number.isFinite(tier)) return undefined;
+  return { stat, tier };
+}
 
 /**
  * The six armor stats, in canonical display order. These stat hashes are
@@ -197,6 +255,16 @@ export interface GhostItem {
    * For exotic weapons this means the catalyst is completed & applied.
    */
   masterworked?: boolean;
+  /**
+   * Weapon masterwork boosted-stat display name (e.g. "Range"). Undefined for
+   * non-weapons or when the MW socket is empty / unresolved.
+   */
+  masterworkStat?: string;
+  /**
+   * Weapon masterwork tier 1–10. Undefined when `masterworkStat` is. Distinct
+   * from Armor 3.0 `gearTier`.
+   */
+  masterworkTier?: number;
 }
 
 export interface GhostCharacter {
@@ -322,6 +390,21 @@ function flatten(res: DestinyProfileResponse, membership: DestinyMembership): Gh
       .map((s: any) => s.plugHash as number);
     const damageHash = instance?.damageTypeHash;
     const energyCapacity = instance?.energy?.energyCapacity;
+    const mw = weaponMasterworkFromSockets(
+      def?.sockets?.socketEntries ?? [],
+      socketList,
+      (hash) => {
+        const plug = itemDef(hash);
+        if (!plug) return undefined;
+        return {
+          name: plug.displayProperties?.name as string | undefined,
+          investmentStats: plug.investmentStats as
+            | Array<{ statTypeHash: number; value: number }>
+            | undefined,
+        };
+      },
+      (statHash) => statDef(statHash)?.displayProperties?.name as string | undefined,
+    );
     items.push({
       itemInstanceId: raw.itemInstanceId,
       itemHash: raw.itemHash,
@@ -335,6 +418,8 @@ function flatten(res: DestinyProfileResponse, membership: DestinyMembership): Gh
       // state is a bitflag: 1 = locked, 4 = masterwork plug inserted (exotic catalyst done).
       locked: ((raw.state ?? 0) & 1) === 1,
       masterworked: ((raw.state ?? 0) & 4) === 4,
+      masterworkStat: mw?.stat,
+      masterworkTier: mw?.tier,
       equipped,
       location,
       plugHashes,
