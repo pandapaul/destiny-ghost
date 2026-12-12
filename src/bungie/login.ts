@@ -53,7 +53,7 @@ export async function runLogin(): Promise<void> {
           resolve();
         })
         .catch((err) => {
-          res.writeHead(500).end(page(`<h2>Token exchange failed</h2><pre>${String(err)}</pre>`));
+          res.writeHead(500).end(page(`<h2>Token exchange failed</h2><pre>${escapeHtml(String(err))}</pre>`));
           server.close();
           reject(err);
         });
@@ -70,6 +70,9 @@ export async function runLogin(): Promise<void> {
     });
   });
 }
+
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const page = (body: string) =>
   `<html><head><meta charset="utf-8"></head><body style="font-family:system-ui;padding:2rem">${body}</body></html>`;

@@ -45,6 +45,9 @@ const tablePath = (v: string, t: ManifestTable) => join(MANIFEST_DIR, v, `${t}.j
 export async function ensureManifest(): Promise<LoadedManifest> {
   const meta = (await getDestinyManifest(anonHttp)).Response;
   const version = meta.version;
+  if (!/^[\w.-]+$/.test(version) || version === '.' || version === '..') {
+    throw new Error(`Refusing unsafe manifest version string: ${JSON.stringify(version)}`);
+  }
   if (cached?.version === version) return cached;
 
   const paths = meta.jsonWorldComponentContentPaths.en as Record<string, string>;
