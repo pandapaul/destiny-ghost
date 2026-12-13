@@ -285,8 +285,62 @@ export interface GhostInventory {
 let snapshot: GhostInventory | null = null;
 
 /**
+ * GetProfile is CDN-cached for ~30–40s after a write. A forced refetch in that
+ * window still shows the pre-move bucket, which makes a completed transfer look
+ * like it never happened and tempts a second pull (Bungie then returns
+ * DestinyItemNotFound). Confirmed locations are replayed onto every snapshot,
+ * including forced refetches, until this window passes.
+ */
+export const PROFILE_READ_LAG_MS = 60_000;
+
+export type LocationMemory = { location: ItemLocation; at: number };
+
+const locationMemory = new Map<string, LocationMemory>();
+
+/** Remember a confirmed location and apply it to the current snapshot. Survives a later refetch. */
+export function rememberItemLocation(itemInstanceId: string, location: ItemLocation, now = Date.now()): void {
+  locationMemory.set(itemInstanceId, { location, at: now });
+  if (snapshot) applyLocationPatch(snapshot, itemInstanceId, location);
+}
+
+export function rememberedLocation(itemInstanceId: string, now = Date.now()): ItemLocation | undefined {
+  const mem = locationMemory.get(itemInstanceId);
+  if (!mem) return undefined;
+  if (now - mem.at > PROFILE_READ_LAG_MS) {
+    locationMemory.delete(itemInstanceId);
+    return undefined;
+  }
+  return mem.location;
+}
+
+export function sameItemLocation(a: ItemLocation, b: ItemLocation): boolean {
+  if (a.kind === 'vault' || b.kind === 'vault') return a.kind === b.kind;
+  return a.kind === b.kind && a.characterId === b.characterId;
+}
+
+/**
+ * Overlay confirmed locations onto a snapshot that may still show the pre-move
+ * bucket. Drops expired memories from `memories` when it is a Map.
+ */
+export function reconcileProfileLag(
+  inv: GhostInventory,
+  memories: Map<string, LocationMemory>,
+  now = Date.now(),
+  lagMs = PROFILE_READ_LAG_MS,
+): void {
+  for (const [id, mem] of memories) {
+    if (now - mem.at > lagMs) {
+      memories.delete(id);
+      continue;
+    }
+    applyLocationPatch(inv, id, mem.location);
+  }
+}
+
+/**
  * Fetch and flatten the full account inventory. Cached in-process for `ttlMs`;
- * pass `force` to bypass (used before/after writes so we act on fresh state).
+ * pass `force` to bypass. Forced or not, locations confirmed inside
+ * `PROFILE_READ_LAG_MS` are reapplied so a lagging GetProfile cannot undo a move.
  */
 export async function getInventory(opts: { force?: boolean; ttlMs?: number } = {}): Promise<GhostInventory> {
   const ttl = opts.ttlMs ?? 30_000;
@@ -303,6 +357,7 @@ export async function getInventory(opts: { force?: boolean; ttlMs?: number } = {
   ).Response;
 
   snapshot = flatten(res, membership);
+  reconcileProfileLag(snapshot, locationMemory);
   return snapshot;
 }
 
@@ -334,17 +389,6 @@ export function applyLockPatch(inv: GhostInventory, itemInstanceId: string, lock
   if (!item) return false;
   item.locked = locked;
   return true;
-}
-
-/**
- * Optimistically patch one item's location after a confirmed TransferItem.
- * Same lag as lock state: an immediate GetProfile still shows the pre-move
- * bucket, so a refetch would plan the same move again and Bungie would return
- * DestinyItemNotFound. No-op if nothing is cached.
- */
-export function patchItemLocation(itemInstanceId: string, location: ItemLocation): void {
-  if (!snapshot) return;
-  applyLocationPatch(snapshot, itemInstanceId, location);
 }
 
 /** Pure snapshot mutation: set one item's location in place. Clears equipped unless the new location is equipped. */

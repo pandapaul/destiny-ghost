@@ -26,15 +26,17 @@ import { solveLoadout, slotOf, type LoadoutPiece, type LoadoutTarget } from '../
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
 
 /**
- * Read tools cache the account snapshot for ~30s. Right after a lock/transfer
- * the cache is patched to the known-new state, so a normal read is already
- * correct. `fresh: true` forces a full Bungie refetch — use it only when you
- * suspect the snapshot drifted (e.g. the user changed gear in-game).
+ * Read tools cache the account snapshot for ~30s. A move confirmed in the last
+ * minute is kept even when `fresh: true` refetches, because GetProfile keeps
+ * serving the pre-move bucket for ~30–40s. Use fresh when you suspect the
+ * snapshot drifted for a reason other than a move this process just made.
  */
 const FRESH = z
   .boolean()
   .default(false)
-  .describe('Force a fresh Bungie refetch instead of the ~30s cached snapshot.');
+  .describe(
+    'Force a Bungie refetch. Locations confirmed by a transfer in the last minute are kept even if the refetch still shows the old bucket.',
+  );
 
 function locationLabel(item: GhostItem): string {
   const loc = item.location;

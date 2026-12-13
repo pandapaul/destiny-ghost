@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyLocationPatch, applyLockPatch, type GhostInventory, type GhostItem } from '../src/bungie/profile.js';
+import {
+  applyLocationPatch,
+  applyLockPatch,
+  reconcileProfileLag,
+  type GhostInventory,
+  type GhostItem,
+  type LocationMemory,
+} from '../src/bungie/profile.js';
 
 function item(id: string, locked: boolean): GhostItem {
   return {
@@ -61,4 +68,24 @@ test('applyLocationPatch records a vault pull and clears equipped', () => {
 test('applyLocationPatch returns false for an unknown item', () => {
   const snapshot = inv(item('A', false));
   assert.equal(applyLocationPatch(snapshot, 'MISSING', { kind: 'vault' }), false);
+});
+
+test('reconcileProfileLag keeps a confirmed move over a stale vault read', () => {
+  const snapshot = inv(item('A', false));
+  const memories = new Map<string, LocationMemory>([
+    ['A', { location: { kind: 'character', characterId: 'hunter' }, at: 1_000 }],
+  ]);
+  reconcileProfileLag(snapshot, memories, 1_000 + 30_000);
+  assert.deepEqual(snapshot.items[0].location, { kind: 'character', characterId: 'hunter' });
+  assert.equal(snapshot.items[0].equipped, false);
+});
+
+test('reconcileProfileLag drops a memory older than the profile lag', () => {
+  const snapshot = inv(item('A', false));
+  const memories = new Map<string, LocationMemory>([
+    ['A', { location: { kind: 'character', characterId: 'hunter' }, at: 0 }],
+  ]);
+  reconcileProfileLag(snapshot, memories, 60_001);
+  assert.deepEqual(snapshot.items[0].location, { kind: 'vault' });
+  assert.equal(memories.has('A'), false);
 });

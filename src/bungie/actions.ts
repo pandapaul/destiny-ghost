@@ -5,15 +5,20 @@ import {
   setItemLockState,
   transferItem,
 } from 'bungie-api-ts/destiny2';
-import { authedHttp } from './client.js';
+import { authedHttp, BungieError } from './client.js';
 import {
   getInventory,
   invalidateInventory,
-  patchItemLocation,
   patchLockState,
+  rememberedLocation,
+  rememberItemLocation,
+  sameItemLocation,
   type GhostItem,
   type ItemLocation,
 } from './profile.js';
+
+/** Live TransferItem says the item is not in the bucket the stale profile claimed. */
+const ITEM_NOT_FOUND = 1623;
 
 /**
  * Write actions against the Bungie API. Every mutation here is reversible at
@@ -49,32 +54,45 @@ export function transferProgress(
   return { next: planTransfer(current, destination)[0] };
 }
 
+/**
+ * A 1623 after a move we already confirmed means the live item left the bucket
+ * the stale profile still advertised. It is not a failed transfer.
+ */
+export function notFoundBecauseAlreadyMoved(errorCode: number, itemInstanceId: string, intended: ItemLocation): boolean {
+  if (errorCode !== ITEM_NOT_FOUND) return false;
+  const remembered = rememberedLocation(itemInstanceId);
+  return remembered !== undefined && sameItemLocation(remembered, intended);
+}
+
+async function transferOrAlreadyThere(item: GhostItem, intended: ItemLocation, characterId: string, toVault: boolean): Promise<void> {
+  const id = item.itemInstanceId!;
+  const remembered = rememberedLocation(id);
+  if (remembered && sameItemLocation(remembered, intended)) return;
+  const membershipType = (await getInventory()).membership.membershipType;
+  try {
+    await transferItem(authedHttp, {
+      itemReferenceHash: item.itemHash,
+      stackSize: 1,
+      transferToVault: toVault,
+      itemId: id,
+      characterId,
+      membershipType,
+    });
+  } catch (e) {
+    if (e instanceof BungieError && notFoundBecauseAlreadyMoved(e.errorCode, id, intended)) return;
+    throw e;
+  }
+  rememberItemLocation(id, intended);
+}
+
 /** Move one item to the vault (from wherever it currently is). */
 export async function moveToVault(item: GhostItem, characterId: string): Promise<void> {
-  const membershipType = (await getInventory()).membership.membershipType;
-  await transferItem(authedHttp, {
-    itemReferenceHash: item.itemHash,
-    stackSize: 1,
-    transferToVault: true,
-    itemId: item.itemInstanceId!,
-    characterId,
-    membershipType,
-  });
-  patchItemLocation(item.itemInstanceId!, { kind: 'vault' });
+  await transferOrAlreadyThere(item, { kind: 'vault' }, characterId, true);
 }
 
 /** Pull one item from the vault onto a character. */
 export async function pullFromVault(item: GhostItem, characterId: string): Promise<void> {
-  const membershipType = (await getInventory()).membership.membershipType;
-  await transferItem(authedHttp, {
-    itemReferenceHash: item.itemHash,
-    stackSize: 1,
-    transferToVault: false,
-    itemId: item.itemInstanceId!,
-    characterId,
-    membershipType,
-  });
-  patchItemLocation(item.itemInstanceId!, { kind: 'character', characterId });
+  await transferOrAlreadyThere(item, { kind: 'character', characterId }, characterId, false);
 }
 
 export interface TransferStep {

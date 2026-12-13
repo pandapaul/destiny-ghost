@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { planTransfer, transferProgress, type TransferStep } from '../src/bungie/actions.js';
-import type { GhostItem } from '../src/bungie/profile.js';
+import { notFoundBecauseAlreadyMoved, planTransfer, transferProgress, type TransferStep } from '../src/bungie/actions.js';
+import { rememberItemLocation, type GhostItem } from '../src/bungie/profile.js';
 
 function item(overrides: Partial<GhostItem>): GhostItem {
   return {
@@ -56,6 +56,26 @@ test('transferProgress: a finished vault pull is not planned again', () => {
   assert.equal(first?.action, 'unvault');
   const again = transferProgress(gun, 'charA', [first as TransferStep]);
   assert.equal(again.next, undefined);
+});
+
+test('notFoundBecauseAlreadyMoved ignores 1623 only after that destination was confirmed', () => {
+  rememberItemLocation('moved-laureate', { kind: 'character', characterId: 'hunter' });
+  assert.equal(
+    notFoundBecauseAlreadyMoved(1623, 'moved-laureate', { kind: 'character', characterId: 'hunter' }),
+    true,
+  );
+  assert.equal(
+    notFoundBecauseAlreadyMoved(1623, 'moved-laureate', { kind: 'vault' }),
+    false,
+  );
+  assert.equal(
+    notFoundBecauseAlreadyMoved(1623, 'never-moved', { kind: 'character', characterId: 'hunter' }),
+    false,
+  );
+  assert.equal(
+    notFoundBecauseAlreadyMoved(1642, 'moved-laureate', { kind: 'character', characterId: 'hunter' }),
+    false,
+  );
 });
 
 test('transferProgress: char→char vaults once, then pulls once', () => {
