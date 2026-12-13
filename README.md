@@ -11,7 +11,7 @@ You don't need an Anthropic API key. Your AI does the thinking, and Ghost gives 
 
 Ghost comes in two pieces:
 
-- **The MCP server** gives your AI 15 tools for your Destiny 2 account, including read-only lookups of other players. This is Ghost.
+- **The MCP server** gives your AI 16 tools for your Destiny 2 account, including read-only lookups of other players. This is Ghost.
 - **The skill**, `SKILL.md`, is the playbook that comes with it. It teaches Claude Code to show you every change before making it and to compare duplicate weapons perk by perk.
 
 ## What you can ask
@@ -26,6 +26,7 @@ Ghost comes in two pieces:
 | "Move Fatebringer to my Warlock and equip it." | `transfer_item`, `equip_item` |
 | "Lock the keepers and tag the rest infuse." | `set_lock`, `set_tag` |
 | "What have I tagged junk in DIM?" | `get_tags` |
+| "What have I picked up that I haven't sorted yet?" | `list_unindexed_items` |
 | "Pull that exotic out of the postmaster." | `pull_postmaster` |
 | "Find the player Name#1234." | `find_player` |
 | "What is that player wearing right now?" | `get_player_loadout` |
@@ -121,6 +122,7 @@ DIM tags work without extra setup. The first time you use a tag tool, Ghost exch
 | `score_items` | Grades weapons S through F against the DIM community wishlist, for PvE or PvP. | No |
 | `inspect_rolls` | Shows every selectable perk in each column, the basis for keeping or dismantling duplicates. | No |
 | `get_tags` | Reads your DIM tags and notes. | No |
+| `list_unindexed_items` | Given the item IDs your AI has already indexed, lists every other weapon (or armor piece) you own, newest first, in one call with no result cap. Also counts unindexed copies per item and reports indexed IDs you no longer own. | No |
 | `find_armor_set` | Searches all your armor for a five-piece set that hits your stat targets, or names the stat you need to farm. | No |
 | `transfer_item` | Moves an item to the vault or another character. | Yes, preview first |
 | `equip_item` | Equips an item. Works only in orbit, social spaces, or offline. | Yes, preview first |

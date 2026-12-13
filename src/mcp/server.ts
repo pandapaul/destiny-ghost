@@ -13,6 +13,7 @@ import {
 import { scoreRoll, type RollTag } from '../scoring/wishlist.js';
 import { getAnnotations, setTags, type TagValue } from '../dimsync/client.js';
 import { findPlayers, getPlayerLoadout, matchPlayerLoadout, recentMatch, describeBungieError, MODE_IDS, type MatchMode } from '../bungie/players.js';
+import { findUnindexed } from '../scoring/unindexed.js';
 import { solveLoadout, slotOf, type LoadoutPiece, type LoadoutTarget } from '../scoring/loadout-planner.js';
 
 /**
@@ -214,6 +215,54 @@ server.registerTool(
   async () => {
     const tags = await getAnnotations();
     return text(JSON.stringify({ count: tags.length, tags }, null, 2));
+  },
+);
+
+server.registerTool(
+  'list_unindexed_items',
+  {
+    description:
+      "Find every instanced item you haven't indexed yet, in ONE call with no 25-result cap. Pass the instance ids you've already indexed (seenInstanceIds); the tool loads the whole inventory once (vault + characters + equipped + postmaster, labeled by location) and returns the items of the requested kind whose ids are NOT in that list, newest first. The seen list is the authority — DIM tags are not consulted. Instance ids appear to be allocated in increasing order (not officially documented by Bungie), so the optional highWaterMark is only a speed hint: items above it are flagged aboveHighWaterMark, but older unseen items are still returned. Also returns a per-itemHash summary of unindexed copies (uncapped), totals, seen ids no longer in the inventory (dismantled), and maxInstanceId across all instanced items to store as the next mark. Read-only — moves, locks and tags nothing.",
+    inputSchema: {
+      seenInstanceIds: z.array(z.string()).default([]).describe('Instance ids already indexed. Anything not in this list is unindexed.'),
+      highWaterMark: z.string().regex(/^\d+$/).optional().describe('Optional: the largest instance id from the last check (a previous maxInstanceId). Only labels items; never hides them.'),
+      itemKind: z.enum(['weapon', 'armor', 'all']).default('weapon').describe("Which items to consider: weapons (default), armor, or every instanced item."),
+      limit: z.number().int().min(1).max(5000).default(500).describe('Max items in the item list. groups and totals always cover everything.'),
+      fresh: FRESH,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ seenInstanceIds, highWaterMark, itemKind, limit, fresh }) => {
+    const inv = await getInventory({ force: fresh });
+    const r = findUnindexed(inv.items, { seenInstanceIds, highWaterMark, kind: itemKind, limit });
+    return text(
+      JSON.stringify(
+        {
+          itemKind,
+          totals: r.totals,
+          maxInstanceId: r.maxInstanceId,
+          highWaterMark,
+          groups: r.groups,
+          items: r.items.map((i) => ({
+            itemInstanceId: i.itemInstanceId,
+            itemHash: i.itemHash,
+            name: i.name,
+            type: i.itemType,
+            tier: i.tierType,
+            slot: i.slot,
+            element: i.element,
+            power: i.powerLevel,
+            gearTier: i.gearTier,
+            locked: i.locked,
+            location: locationLabel(i),
+            ...(i.aboveHighWaterMark === undefined ? {} : { aboveHighWaterMark: i.aboveHighWaterMark }),
+          })),
+          seenButMissingIds: r.seenButMissingIds,
+        },
+        null,
+        2,
+      ),
+    );
   },
 );
 
