@@ -11,7 +11,7 @@ You don't need an Anthropic API key. Your AI does the thinking, and Ghost gives 
 
 Ghost comes in two pieces:
 
-- **The MCP server** gives your AI 11 tools for your Destiny 2 account. This is Ghost.
+- **The MCP server** gives your AI 15 tools for your Destiny 2 account, including read-only lookups of other players. This is Ghost.
 - **The skill**, `SKILL.md`, is the playbook that comes with it. It teaches Claude Code to show you every change before making it and to compare duplicate weapons perk by perk.
 
 ## What you can ask
@@ -27,6 +27,10 @@ Ghost comes in two pieces:
 | "Lock the keepers and tag the rest infuse." | `set_lock`, `set_tag` |
 | "What have I tagged junk in DIM?" | `get_tags` |
 | "Pull that exotic out of the postmaster." | `pull_postmaster` |
+| "Find the player Name#1234." | `find_player` |
+| "What is that player wearing right now?" | `get_player_loadout` |
+| "Show my last Crucible match: who got what kills?" | `recent_match` |
+| "What was the guy who kept beating me using?" | `match_player_loadout` |
 
 ## How it works
 
@@ -123,6 +127,10 @@ DIM tags work without extra setup. The first time you use a tag tool, Ghost exch
 | `set_lock` | Locks or unlocks an item. | Yes, preview first |
 | `set_tag` | Sets or clears DIM tags on one or many items. | Yes, preview first |
 | `pull_postmaster` | Moves an item from the postmaster to its character. | Yes, preview first |
+| `find_player` | Looks up any player by Bungie name (`Name#1234`, or a bare name for a prefix search). Returns their ids and characters. | No |
+| `get_player_loadout` | Reads another player's currently equipped weapons (perks, masterwork), armor (stats, mods) and subclass. | No |
+| `recent_match` | Your latest match from the post-game report: every player's team, kills, deaths, and weapon kills by name. Defaults to PvP. | No |
+| `match_player_loadout` | Finds a player by name in your latest match and returns their current loadout plus the weapons they actually used. | No |
 
 ## Vault report
 
@@ -138,7 +146,7 @@ DIM tags work without extra setup. The first time you use a tag tool, Ghost exch
 
 ```bash
 npm run typecheck   # check types
-npm test            # run the 51 unit tests
+npm test            # run the unit tests
 npm run mcp         # start the MCP server on stdio
 ```
 
@@ -147,6 +155,7 @@ The planners take plain data, with no network calls, so the tests run offline.
 ## Limits
 
 - Roll grades come from a community wishlist and are advice, not fact. The game has no PvP flag, so "best for PvP" means the wishlist's PvP ranking.
+- Other players: Bungie only exposes **equipped** gear, and only for players whose profile and equipment privacy allow it. Another player's vault and inventory are never visible, so a weapon they used in a match but have since unequipped can't be inspected. Only the selected perk per column shows, not swap options. A loadout is current gear, which can differ from what they used mid-match; `recent_match` weapon kills show what they actually used.
 - Lock and tag changes can take a moment to show in the game and in DIM.
 - Bungie doesn't publish most of its rate limits. Ghost waits as long as each response asks.
 - Read Bungie's API terms before you share your app with other players.

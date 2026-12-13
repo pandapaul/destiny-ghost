@@ -33,7 +33,7 @@ const COMPONENTS = [
 ];
 
 /** Bungie's "WEAPON PERKS" socket category — the barrel/mag/trait/origin columns. */
-const WEAPON_PERKS_CATEGORY = 4241085061;
+export const WEAPON_PERKS_CATEGORY = 4241085061;
 
 /** Y2+ weapon masterwork socket type (DIM: weaponMasterworkY2SocketTypeHash). */
 const WEAPON_MASTERWORK_SOCKET_TYPE = 2218962841;

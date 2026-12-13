@@ -12,6 +12,7 @@ import {
 } from '../bungie/actions.js';
 import { scoreRoll, type RollTag } from '../scoring/wishlist.js';
 import { getAnnotations, setTags, type TagValue } from '../dimsync/client.js';
+import { findPlayers, getPlayerLoadout, matchPlayerLoadout, recentMatch, describeBungieError, MODE_IDS, type MatchMode } from '../bungie/players.js';
 import { solveLoadout, slotOf, type LoadoutPiece, type LoadoutTarget } from '../scoring/loadout-planner.js';
 
 /**
@@ -212,6 +213,82 @@ server.registerTool(
     const tags = await getAnnotations();
     return text(JSON.stringify({ count: tags.length, tags }, null, 2));
   },
+);
+
+// ───────────────────────── OTHER PLAYERS (read-only) ──────────────────────
+
+const MODE = z
+  .enum(Object.keys(MODE_IDS) as [MatchMode, ...MatchMode[]])
+  .default('pvp')
+  .describe("Activity mode filter: pvp (all Crucible, default), quickplay, competitive, trials, iron_banner, pve, gambit, or any.");
+
+/** Run a player-lookup tool and turn Bungie failures into a clear message instead of a stack trace. */
+async function playerTool(fn: () => Promise<unknown>) {
+  try {
+    return text(JSON.stringify(await fn(), null, 2));
+  } catch (e) {
+    throw new Error(describeBungieError(e));
+  }
+}
+
+server.registerTool(
+  'find_player',
+  {
+    description:
+      "Look up ANY Destiny 2 player by Bungie name. 'Name#1234' is an exact lookup; a bare display name searches Bungie's global-name index (prefix match) and may return several players. Returns membershipType, membershipId, Bungie name, and their characters (class, light, last played). Read-only; works on other people's accounts. Use the result's membershipType/membershipId (as 'type:id') with get_player_loadout.",
+    inputSchema: {
+      bungie_name: z.string().describe('"Name#1234" for an exact match, or just a display name.'),
+    },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ bungie_name }) =>
+    playerTool(async () => {
+      const players = await findPlayers(bungie_name);
+      return { query: bungie_name, matched: players.length, players };
+    }),
+);
+
+server.registerTool(
+  'get_player_loadout',
+  {
+    description:
+      "Read another player's CURRENTLY EQUIPPED weapons and armor: for each weapon the equipped perk in every column, the masterwork (stat + tier) and intrinsic; for armor the six stats, energy and mods; plus their subclass (super, aspects, fragments, abilities). Only the selected perk per column is visible on other players, not swap options. Fails clearly if the player's profile or equipment is private. 'player' is 'Name#1234', a bare unique-ish name, or 'membershipType:membershipId'. characterId defaults to the character they played most recently. This is current gear, not necessarily what they used in a past match.",
+    inputSchema: {
+      player: z.string().describe('"Name#1234", a bare display name, or "membershipType:membershipId" from find_player.'),
+      characterId: z.string().optional().describe('Optional character id (from find_player). Defaults to the most recently played.'),
+    },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ player, characterId }) => playerTool(() => getPlayerLoadout(player, characterId)),
+);
+
+server.registerTool(
+  'recent_match',
+  {
+    description:
+      "Your own most recent match: pulls your activity history across all your characters, then the post-game carnage report. Returns the map, time (ET), team scores, and EVERY player's name, Bungie name, team, kills, deaths, assists, score, and the weapons they got kills with (by name, with precision kills). mode defaults to pvp; index 0 = most recent, 1 = the one before, etc. Read-only.",
+    inputSchema: {
+      mode: MODE,
+      index: z.number().int().min(0).max(24).default(0).describe('0 = most recent match, 1 = the previous one, ...'),
+    },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ mode, index }) => playerTool(() => recentMatch(mode, index)),
+);
+
+server.registerTool(
+  'match_player_loadout',
+  {
+    description:
+      "Convenience: find a player by (fuzzy) name in your most recent match's post-game report, then return their current equipped loadout (same decoding as get_player_loadout, using the character they played in that match). Also returns the weapons they actually got kills with in that match. NOTE: the loadout is their current gear and may differ from what they used mid-match; weaponsUsedInMatch is the ground truth for that match. Errors if the name is ambiguous.",
+    inputSchema: {
+      name: z.string().describe('Player name as seen in the match; case, spaces and the #code are ignored.'),
+      mode: MODE,
+      index: z.number().int().min(0).max(24).default(0).describe('0 = most recent match.'),
+    },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ name, mode, index }) => playerTool(() => matchPlayerLoadout(name, mode, index)),
 );
 
 // ─────────────────────────────── WRITE TOOLS ──────────────────────────────
